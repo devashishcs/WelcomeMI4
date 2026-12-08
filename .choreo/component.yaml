@@ -23,7 +23,7 @@ endpoints:
   - name: welcome-api
     displayName: welcomeApi
     service:
-      basePath: /<welcomeApi-context>
+      basePath: /
       port: 8290
     type: REST
     networkVisibilities:
