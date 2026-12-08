@@ -1,0 +1,10 @@
+---
+key: "welcomeApi-1.0.0"
+name : "welcomeApi"
+displayName : "welcomeApi"
+description: "welcomeApi"
+version: "1.0.0"
+serviceUrl: "https://{MI_HOST}:{MI_PORT}/welcome"
+definitionType: "OAS3"
+securityType: "BASIC"
+mutualSSLEnabled: false

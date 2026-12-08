@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<localEntry key="PostGres" xmlns="http://ws.apache.org/ns/synapse">
+  <db.init>
+    <connectionType>PostgreSQL</connectionType>
+    <dbUrl>{${configs.pg_db_url}}</dbUrl>
+    <dbUser>{${configs.pg_db_user}}</dbUser>
+    <dbPassword>{${configs.pg_db_password}}</dbPassword>
+    <driverClass>org.postgresql.Driver</driverClass>
+    <driverPath>{${configs.pg_driver_path}}</driverPath>
+    <userConsent>true</userConsent>
+    <isPassive>true</isPassive>
+    <name>PostGres</name>
+  </db.init>
+</localEntry>

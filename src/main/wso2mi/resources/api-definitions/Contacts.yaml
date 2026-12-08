@@ -1,0 +1,14 @@
+openapi: 3.0.1
+info:
+  title: Contacts
+  description: API Definition of Contacts
+  version: 1.0.0
+servers:
+  - url: http://localhost:8290/contacts
+  - url: https://localhost:8253/contacts
+paths:
+  /:
+    get:
+      responses:
+        default:
+          description: Default response

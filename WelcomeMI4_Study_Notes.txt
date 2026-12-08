@@ -1,0 +1,717 @@
+================================================================================
+       WELCOMEMI4 - COMPLETE CODE & ARCHITECTURE STUDY NOTES (WSO2 MI 4.7.0)
+================================================================================
+
+  Format: Plain text for easy reading in any editor / Notepad and turning into
+  handwritten or structured study notes. Every path, tag, expression, SQL object,
+  and behavior below matches the actual current code in WelcomeMI4.
+
+
+================================================================================
+1. PROJECT OVERVIEW & COMPLETE FILE MAP
+================================================================================
+
+  Project Name      : WelcomeMI4
+  Maven Coordinates : com.microintegrator.projects:WelcomeMI4:1.0.0
+  Runtime Version   : WSO2 Micro Integrator 4.7.0
+  Build Output      : target\WelcomeMI4_1.0.0.car (Carbon Application / CAR)
+  Runtime Ports     : HTTP  -> 8290   (e.g. http://localhost:8290/accounts)
+                      HTTPS -> 8253   (e.g. https://localhost:8253/accounts)
+  Debug Ports       : Synapse Debug Interface -> Command 9005 / Event 9006
+  PostgreSQL DB     : jdbc:postgresql://localhost:5432/wso2
+
+  Every Folder & File in the Workspace:
+  +------------------------------------------------------+----------------------------------------+
+  | File / Folder                                        | Role in the Codebase                   |
+  +------------------------------------------------------+----------------------------------------+
+  | src\main\wso2mi\artifacts\apis\                      | REST API entry points:                 |
+  |   - Accounts.xml                                     |   GET/POST /accounts (main DB API)     |
+  |   - Contacts.xml                                     |   GET /contacts (static JSON demo)     |
+  |   - welcomeApi.xml                                   |   GET /health (health check)           |
+  +------------------------------------------------------+----------------------------------------+
+  | src\main\wso2mi\artifacts\sequences\                 | Reusable mediation sequences:          |
+  |   - PgGetTemplate.xml                                |   Runs parameterized SELECT query      |
+  |   - PgPostTemplate.xml                               |   Calls bulk_insert_customers()        |
+  |   - PgLogError.xml                                   |   Logs failed rows into DB error table |
+  |   - CommonErrorSequence.xml                          |   Standardized HTTP 500 JSON fault     |
+  +------------------------------------------------------+----------------------------------------+
+  | src\main\wso2mi\artifacts\local-entries\             | Reusable connection definitions:       |
+  |   - PostGres.xml                                     |   PostgreSQL <db.init> connection      |
+  +------------------------------------------------------+----------------------------------------+
+  | src\main\wso2mi\resources\conf\config.properties     | Declares externalized config key types |
+  | .env (project root, gitignored)                      | Supplies actual local DB values        |
+  +------------------------------------------------------+----------------------------------------+
+  | src\main\wso2mi\resources\api-definitions\*.yaml     | OpenAPI 3.0.1 specs for each API       |
+  | src\main\wso2mi\resources\metadata\*_metadata.yaml   | API metadata used by MI tooling        |
+  +------------------------------------------------------+----------------------------------------+
+  | deployment\libs\postgresql-42.7.14.jar               | PostgreSQL JDBC driver JAR             |
+  | deployment\deployment.toml                           | Server-level WSO2 MI configuration     |
+  | pom.xml                                              | Maven build, plugins, and connectors   |
+  +------------------------------------------------------+----------------------------------------+
+
+  Connectors Configured in pom.xml:
+    1. mi-connector-db (1.0.3)        -> Database connector (<db.init>, <db.executeQuery>)
+    2. mi-connector-http (1.0.0)      -> HTTP connector
+    3. mi-connector-gmail (4.0.10)    -> Gmail connector
+    4. mi-connector-snowflake (1.1.1) -> Snowflake connector
+
+
+================================================================================
+2. BIG PICTURE: HOW EVERYTHING CONNECTS AT RUNTIME
+================================================================================
+
+  A. Routing Overview:
+
+     Client HTTP Request (port 8290)
+        |
+        +---> GET /health        ---> [welcomeApi.xml]
+        |
+        +---> GET /contacts      ---> [Contacts.xml]
+        |
+        +---> GET /accounts      ---> [Accounts.xml -> GET resource]
+        |                                |--> builds pgConfig (JSON var)
+        |                                |--> calls [PgGetTemplate.xml]
+        |                                |--> returns DB rows JSON
+        |                                +--> on error: [CommonErrorSequence.xml]
+        |
+        +---> POST /accounts     ---> [Accounts.xml -> POST resource]
+                                         |--> calls [PgPostTemplate.xml]
+                                         |      (Base64 -> bulk_insert_customers)
+                                         |--> checks failed_count > 0
+                                         |      |-- YES -> [PgLogError.xml]
+                                         |      |            (Base64 -> gen_random_uuid
+                                         |      |             -> customer_import_errors)
+                                         |      +-- NO  -> logs "All Records Processed
+                                         |                   Successfully"
+                                         +--> returns {"total", "inserted", "failed"}
+
+  B. Database Connection Resolution:
+
+     <db.executeQuery configKey="PostGres">
+        |
+        v
+     [PostGres.xml]  uses {${configs.pg_db_url}}, {${configs.pg_db_user}}, ...
+        |
+        +---> Key names declared in: src\main\wso2mi\resources\conf\config.properties
+        +---> Values loaded from  : .env (or env vars / -D props / file.properties)
+        +---> Driver loaded from  : deployment\libs\postgresql-42.7.14.jar
+        |
+        v
+     [PostgreSQL 19.0 @ localhost:5432/wso2]
+        |-- Table: customers
+        |-- Table: customer_import_errors
+        +-- Function: public.bulk_insert_customers(p_records jsonb)
+
+
+================================================================================
+3. CODE WALKTHROUGH: LOCAL ENTRY & EXTERNALIZED CONFIGS
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1  src\main\wso2mi\resources\conf\config.properties
+--------------------------------------------------------------------------------
+  Exact contents:
+    pg_db_url:string
+    pg_db_user:string
+    pg_db_password:string
+    pg_driver_path:string
+
+  How it relates to the code:
+  - This file ONLY declares the schema (key name + type). Never put secrets here.
+  - Because it lives inside src\main\wso2mi\resources\conf\, it gets packaged
+    inside the .car file so MI knows which ${configs.*} keys exist.
+
+--------------------------------------------------------------------------------
+3.2  .env  (Project Root - ignored by Git via .gitignore)
+--------------------------------------------------------------------------------
+  What it holds:
+    pg_db_url=jdbc:postgresql://localhost:5432/wso2
+    pg_db_user=postgres
+    pg_db_password=<your DB password>
+    pg_driver_path=C:\Users\Evon\Desktop\wso2\WelcomeMI4\deployment\libs\postgresql-42.7.14.jar
+
+  How it relates to the code:
+  - Keeps passwords and local Windows file paths out of XML artifacts and .car.
+  - Runtime resolution precedence (highest to lowest):
+      1. Environment Variables / .env
+      2. JVM System Properties (-Dkey=value)
+      3. <MI_HOME>\conf\file.properties
+
+--------------------------------------------------------------------------------
+3.3  src\main\wso2mi\artifacts\local-entries\PostGres.xml
+--------------------------------------------------------------------------------
+  Code breakdown:
+    <localEntry key="PostGres" xmlns="http://ws.apache.org/ns/synapse">
+      <db.init>
+        <connectionType>PostgreSQL</connectionType>
+        <dbUrl>{${configs.pg_db_url}}</dbUrl>
+        <dbUser>{${configs.pg_db_user}}</dbUser>
+        <dbPassword>{${configs.pg_db_password}}</dbPassword>
+        <driverClass>org.postgresql.Driver</driverClass>
+        <driverPath>{${configs.pg_driver_path}}</driverPath>
+        <userConsent>true</userConsent>
+        <isPassive>true</isPassive>
+        <name>PostGres</name>
+      </db.init>
+    </localEntry>
+
+  Tag-by-tag explanation:
+  - key="PostGres" & <name>PostGres</name>:
+      The identifier referenced by configKey="PostGres" in every
+      <db.executeQuery> step across PgGetTemplate, PgPostTemplate, and PgLogError.
+  - <dbUrl>{${configs.pg_db_url}}</dbUrl> (and User/Password/DriverPath):
+      CRITICAL SYNTAX: Outer curly braces { ... } around ${...} are REQUIRED
+      inside connector element bodies. Without outer {}, Synapse treats
+      "${configs.pg_db_url}" as a literal string and throws:
+      "No suitable driver found for ${configs.pg_db_url}".
+  - <driverClass>org.postgresql.Driver</driverClass>:
+      PostgreSQL JDBC driver class loaded from <driverPath>.
+  - <userConsent>true</userConsent> / <isPassive>true</isPassive>:
+      Connector connection initialization metadata. MI creates a pooled
+      connection ("Creating connection pool for PostGres@carbon.super") on
+      first DB call.
+
+
+================================================================================
+4. CODE WALKTHROUGH: REST APIs (src\main\wso2mi\artifacts\apis\)
+================================================================================
+
+--------------------------------------------------------------------------------
+4.1  welcomeApi.xml
+--------------------------------------------------------------------------------
+  - <api name="welcomeApi" context="/">
+  - <resource methods="GET" uri-template="/health">
+      -> Full URL: GET http://localhost:8290/health
+  - <payloadFactory media-type="json" template-type="default">
+      -> Builds static JSON: {"status": "OK","message": "Running"}
+  - <respond/>
+      -> Immediately sends the message back as the HTTP response.
+
+--------------------------------------------------------------------------------
+4.2  Contacts.xml
+--------------------------------------------------------------------------------
+  - <api name="Contacts" context="/contacts">
+  - <resource methods="GET" uri-template="/">
+      -> Full URL: GET http://localhost:8290/contacts
+  - <payloadFactory> builds a static JSON object containing a "contacts" array
+    with two sample entries (John Doe, Jane Smith), then calls <respond/>.
+  - Companion resource files:
+      * resources\api-definitions\Contacts.yaml (OpenAPI definition)
+      * resources\metadata\Contacts_metadata.yaml (MI Explorer / runtime meta)
+
+--------------------------------------------------------------------------------
+4.3  Accounts.xml  (THE CORE ORCHESTRATION API)
+--------------------------------------------------------------------------------
+  - <api name="Accounts" context="/accounts">
+  - Base URL: http://localhost:8290/accounts
+
+  PART A: GET Resource (lines 3-9)
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    <resource methods="GET" uri-template="/" faultSequence="CommonErrorSequence">
+        <inSequence>
+            <variable name="pgConfig" type="JSON"
+              expression="${object('{&quot;query&quot;:&quot;SELECT * FROM customers LIMIT ?&quot;,&quot;limit&quot;:&quot;' + (exists(params.queryParams.limit) ? string(params.queryParams.limit) : '100') + '&quot;}')}"/>
+            <sequence key="PgGetTemplate"/>
+            <respond/>
+        </inSequence>
+    </resource>
+
+    Line-by-line explanation:
+    1) faultSequence="CommonErrorSequence":
+       If anything throws an exception during GET (e.g., DB error or invalid
+       expression), MI jumps directly to CommonErrorSequence.xml and sends a
+       clean HTTP 500 JSON response instead of hanging.
+
+    2) <variable name="pgConfig" type="JSON" expression="..."/>:
+       Instead of maintaining two separate variables (one for SQL query and one
+       for limit), this builds ONE JSON object variable named "pgConfig":
+         {
+           "query": "SELECT * FROM customers LIMIT ?",
+           "limit": "<limit value or 100>"
+         }
+       Why each piece of that expression exists:
+       - object('...'):
+           String concatenation ('...' + ... + '...') returns type STRING.
+           Because the variable specifies type="JSON", Synapse checks the
+           expression's return type and throws "result does not match the
+           expected data type 'JSON'" unless wrapped in object(...), which
+           parses the JSON text into an actual JSON object.
+       - &quot;:
+           Inside an XML attribute (expression="..."), double quotes inside the
+           JSON literal must be XML-escaped as &quot;.
+       - exists(params.queryParams.limit) ? string(params.queryParams.limit) : '100':
+           Checks whether ?limit=... was passed in the URL.
+           * If passed (e.g. GET /accounts?limit=3): converts it to string('3').
+           * If omitted (GET /accounts): falls back safely to '100'.
+
+    3) <sequence key="PgGetTemplate"/>:
+       Hands off mediation to PgGetTemplate.xml, which reads vars.pgConfig.query
+       and vars.pgConfig.limit, runs the query, and places the result into the
+       message payload.
+
+    4) <respond/>:
+       Sends the resulting JSON payload ({"rows": [...]}) back to the caller.
+
+
+  PART B: POST Resource (lines 10-34)
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    <resource methods="POST" uri-template="/">
+        <inSequence>
+            <sequence key="PgPostTemplate"/>
+            <filter xpath="${vars.bulkAccountResponse.payload.rows[0].failed_count &gt; 0}">
+                <then>
+                    <sequence key="PgLogError"/>
+                </then>
+                <else>
+                    <log category="INFO" logMessageID="false" logFullPayload="false">
+                        <message>All Records Processed Successfully</message>
+                    </log>
+                </else>
+            </filter>
+            <payloadFactory media-type="json" template-type="default">
+                <format>{
+                    "total": ${vars.bulkAccountResponse.payload.rows[0].total_count},
+                    "inserted": ${vars.bulkAccountResponse.payload.rows[0].inserted_count},
+                    "failed": ${vars.bulkAccountResponse.payload.rows[0].failed_count}
+                    }</format>
+            </payloadFactory>
+            <respond/>
+        </inSequence>
+        <faultSequence>
+        </faultSequence>
+    </resource>
+
+    Line-by-line explanation:
+    1) <sequence key="PgPostTemplate"/>:
+       Sends the incoming JSON array body to PostgreSQL function
+       bulk_insert_customers(...) and saves the DB output into the Synapse
+       variable "bulkAccountResponse".
+
+    2) <filter xpath="${vars.bulkAccountResponse.payload.rows[0].failed_count &gt; 0}">:
+       - Note that db.executeQuery returns JSON in the shape:
+           {"rows": [ { "total_count": ..., "inserted_count": ...,
+                        "failed_count": ..., "failed_rows": "..." } ]}
+         So row 0 is accessed via .rows[0].
+       - In XML attributes, ">" must be written as "&gt;".
+       - NOTE: Even though the attribute is named xpath="...", in MI 4.7.0
+         ${...} syntax activates Synapse Expressions (JSON-aware).
+
+    3) <then> -> <sequence key="PgLogError"/>:
+       If 1 or more records failed (e.g., duplicate email constraint), invokes
+       PgLogError.xml to save the failed rows into customer_import_errors.
+       Because PgLogError has overwriteBody="false", bulkAccountResponse stays
+       intact for the response builder below.
+
+    4) <else> -> <log ...>All Records Processed Successfully</log>:
+       If failed_count == 0, skips DB error logging and writes an INFO log line.
+
+    5) <payloadFactory> + <respond/>:
+       Builds and returns the summary JSON to the HTTP client:
+         {
+           "total": 5,
+           "inserted": 4,
+           "failed": 1
+         }
+
+    6) Note on <faultSequence>:
+       On POST, <faultSequence></faultSequence> is currently empty (unlike GET
+       which specifies faultSequence="CommonErrorSequence"). If an unhandled
+       mediation/DB error happens in POST, an empty faultSequence does not send
+       a response, causing the HTTP client to see a 202/timeout instead of a
+       500 JSON error. Adding faultSequence="CommonErrorSequence" to the POST
+       <resource> tag will unify error responses if desired.
+
+
+================================================================================
+5. CODE WALKTHROUGH: SEQUENCES (src\main\wso2mi\artifacts\sequences\)
+================================================================================
+
+--------------------------------------------------------------------------------
+5.1  PgGetTemplate.xml  (Reusable Parameterized SELECT)
+--------------------------------------------------------------------------------
+  Code:
+    <sequence name="PgGetTemplate" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+        <db.executeQuery configKey="PostGres">
+            <query>{${vars.pgConfig.query}}</query>
+            <format>json</format>
+            <parameters>[["${vars.pgConfig.limit}","INTEGER"]]</parameters>
+            <isPreparedStatement>true</isPreparedStatement>
+            <isResultSet>true</isResultSet>
+            <queryTimeout></queryTimeout>
+            <fetchSize></fetchSize>
+            <maxRows></maxRows>
+            <transactionIsolation>TRANSACTION_NONE</transactionIsolation>
+            <responseVariable>pgResult</responseVariable>
+            <overwriteBody>false</overwriteBody>
+        </db.executeQuery>
+        <payloadFactory media-type="json" template-type="default">
+            <format>${vars.pgResult.payload}</format>
+        </payloadFactory>
+    </sequence>
+
+  How every field works:
+  - <query>{${vars.pgConfig.query}}</query>:
+      Reads "SELECT * FROM customers LIMIT ?" from the pgConfig variable.
+      Outer {...} is mandatory so the connector evaluates the expression.
+  - <parameters>[["${vars.pgConfig.limit}","INTEGER"]]</parameters>:
+      A JSON 2D array where each inner array is [value, JDBC_SQL_Type].
+      Binds parameter #1 ("?") as an INTEGER -> safe from SQL injection.
+  - <isPreparedStatement>true</isPreparedStatement>:
+      Uses JDBC PreparedStatement parameter binding for "?".
+  - <isResultSet>true</isResultSet>:
+      Tells the connector this query returns rows (executeQuery instead of
+      executeUpdate).
+  - <format>json</format>:
+      Formats the ResultSet as {"rows": [ {...}, {...} ]}.
+  - <responseVariable>pgResult</responseVariable> & <overwriteBody>false</overwriteBody>:
+      Stores the connector response object in vars.pgResult (its JSON body is
+      vars.pgResult.payload) without clobbering the current message body.
+  - <payloadFactory>:
+      Replaces the outgoing response payload with ${vars.pgResult.payload}.
+
+
+--------------------------------------------------------------------------------
+5.2  PgPostTemplate.xml  (Bulk Insert via PostgreSQL Function + Base64)
+--------------------------------------------------------------------------------
+  Code:
+    <sequence name="PgPostTemplate" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+        <db.executeQuery configKey="PostGres">
+            <query>SELECT * FROM bulk_insert_customers(convert_from(decode(?, 'base64'), 'UTF8')::jsonb)</query>
+            <format>json</format>
+            <parameters>[["${base64encode(string(payload), 'UTF-8')}","VARCHAR"]]</parameters>
+            <isPreparedStatement>true</isPreparedStatement>
+            <isResultSet>true</isResultSet>
+            ...
+            <responseVariable>bulkAccountResponse</responseVariable>
+            <overwriteBody>false</overwriteBody>
+        </db.executeQuery>
+        <payloadFactory media-type="json" template-type="default">
+            <format>${vars.bulkAccountResponse.payload}</format>
+        </payloadFactory>
+    </sequence>
+
+  How every field works & WHY Base64 is used:
+  1) The <parameters> JSONArray trap:
+     Inside mi-connector-db's ExecuteQuery class, <parameters> is parsed by
+     new org.json.JSONArray(...). If you write:
+       [["${string(payload)}","VARCHAR"]]
+     then the quotes inside payload (e.g. [{"name":"Test"}]) break the outer
+     JSON string syntax and cause a JSONArray parse failure.
+  2) Base64 transport pattern:
+     - In MI: string(payload) converts the incoming JSON array to text, and
+       base64encode(..., 'UTF-8') encodes it using only [A-Za-z0-9+/=]. Zero
+       unescaped quotes, zero backslash headaches, zero "$" regex issues.
+     - In PostgreSQL:
+         decode(?, 'base64')                  -> bytea
+         convert_from(..., 'UTF8')            -> UTF-8 text
+         ::jsonb                              -> native PostgreSQL jsonb
+     - Then PostgreSQL executes SELECT * FROM bulk_insert_customers(...).
+  3) <isResultSet>true</isResultSet>:
+     Because bulk_insert_customers is a set-returning SQL function
+     (RETURNS TABLE(...)), MI executes it as a ResultSet query and stores:
+       vars.bulkAccountResponse.payload = {
+         "rows": [{
+           "total_count": ...,
+           "inserted_count": ...,
+           "failed_count": ...,
+           "failed_rows": "[{...}]"
+         }]
+       }
+  4) <overwriteBody>false</overwriteBody>:
+     Keeps original payload intact if needed; <payloadFactory> copies
+     ${vars.bulkAccountResponse.payload} into the message body before returning
+     to Accounts.xml.
+
+
+--------------------------------------------------------------------------------
+5.3  PgLogError.xml  (Batch Error Logging into PostgreSQL)
+--------------------------------------------------------------------------------
+  Code:
+    <sequence name="PgLogError" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+        <db.executeQuery configKey="PostGres">
+            <query>WITH batch AS MATERIALIZED (SELECT gen_random_uuid() AS id)
+                INSERT INTO customer_import_errors (batch_id, raw_record, error_code, error_reason)
+                SELECT batch.id, e.raw_record, e.error_code, e.error_reason
+                FROM batch
+                CROSS JOIN jsonb_to_recordset(convert_from(decode(?, 'base64'), 'UTF8')::jsonb)
+                AS e(raw_record jsonb, error_code text, error_reason text)</query>
+            <format>json</format>
+            <parameters>[["${base64encode(string(vars.bulkAccountResponse.payload.rows[0].failed_rows), 'UTF-8')}","VARCHAR"]]</parameters>
+            <isPreparedStatement>true</isPreparedStatement>
+            <isResultSet>false</isResultSet>
+            ...
+            <responseVariable>errorRecords</responseVariable>
+            <overwriteBody>false</overwriteBody>
+        </db.executeQuery>
+    </sequence>
+
+  How every piece works together:
+  1) <parameters>:
+     Takes failed_rows from vars.bulkAccountResponse.payload.rows[0].failed_rows
+     and Base64-encodes it with base64encode(string(...), 'UTF-8') for the exact
+     same JSONArray safety reason as PgPostTemplate.
+  2) WITH batch AS MATERIALIZED (SELECT gen_random_uuid() AS id):
+     - customer_import_errors.batch_id is type uuid NOT NULL with no default.
+     - MATERIALIZED forces PostgreSQL to evaluate gen_random_uuid() ONCE for the
+       entire INSERT statement so every failed record in the same API request
+       is tagged with the exact same batch_id UUID.
+  3) jsonb_to_recordset(convert_from(decode(?, 'base64'), 'UTF8')::jsonb)
+     AS e(raw_record jsonb, error_code text, error_reason text):
+     - Decodes the Base64 string back into a JSONB array of error objects.
+     - Unpacks each JSON object into typed SQL columns.
+     - IMPORTANT: raw_record MUST be declared as "jsonb" (NOT "text"), because
+       the table column customer_import_errors.raw_record is of type jsonb.
+       Declaring it as text causes PostgreSQL SQL State 42804.
+  4) <isResultSet>false</isResultSet>:
+     Tells db.executeQuery to use executeUpdate() instead of executeQuery()
+     because this is an INSERT statement without a ResultSet.
+  5) <responseVariable>errorRecords</responseVariable> & <overwriteBody>false</overwriteBody>:
+     Preserves vars.bulkAccountResponse and the message context so Accounts.xml
+     can still build the final {total, inserted, failed} response afterward.
+
+
+--------------------------------------------------------------------------------
+5.4  CommonErrorSequence.xml  (Centralized Fault Handler)
+--------------------------------------------------------------------------------
+  Code:
+    <sequence name="CommonErrorSequence" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+        <log category="INFO" logMessageID="false" logFullPayload="false">
+            <message>${props.synapse.ERROR_CODE} / ${props.synapse.ERROR_MESSAGE}</message>
+        </log>
+        <property name="HTTP_SC" scope="axis2" type="STRING" value="500"/>
+        <payloadFactory media-type="json" template-type="default">
+            <format>{"status": "error", "code": "${props.synapse.ERROR_CODE}", "message": "${exists(props.synapse.ERROR_MESSAGE) ? replace(props.synapse.ERROR_MESSAGE, '$', '') : 'Internal Server Error'}"}</format>
+        </payloadFactory>
+        <respond/>
+    </sequence>
+
+  Key details:
+  - ${props.synapse.ERROR_CODE} & ${props.synapse.ERROR_MESSAGE}:
+      Standard Synapse properties populated automatically whenever a mediator
+      or connector throws a fault.
+  - <property name="HTTP_SC" scope="axis2" type="STRING" value="500"/>:
+      Sets the outgoing HTTP status code to 500 Internal Server Error.
+  - replace(props.synapse.ERROR_MESSAGE, '$', ''):
+      WHY IT'S HERE: Earlier errors contained Synapse expression syntax like
+      "${...}" inside ERROR_MESSAGE. When PayloadFactory used regex
+      Matcher.replaceFirst / replaceAll internally, an unescaped "$" was treated
+      as a regex group reference and threw:
+        java.lang.IllegalArgumentException: named capturing group has 0 length name
+      Stripping "$" prevents CommonErrorSequence itself from crashing!
+  - exists(...) ternary:
+      Falls back to 'Internal Server Error' if ERROR_MESSAGE is absent.
+
+
+================================================================================
+6. POSTGRESQL DATABASE SCHEMA & PL/pgSQL FUNCTION (localhost:5432/wso2)
+================================================================================
+
+--------------------------------------------------------------------------------
+6.1  Table: customers
+--------------------------------------------------------------------------------
+  Columns:
+    * id    : integer (NOT NULL, DEFAULT nextval('customers_id_seq'::regclass), PK)
+    * name  : character varying (NOT NULL)
+    * email : character varying (NOT NULL, UNIQUE constraints: customers_email_key,
+                                 customer_email_unique)
+
+  Because email is UNIQUE and NOT NULL, duplicate emails or missing required
+  fields in a bulk POST trigger PostgreSQL constraint errors (e.g. SQLSTATE
+  23505 duplicate key value violates unique constraint), which are caught inside
+  bulk_insert_customers().
+
+--------------------------------------------------------------------------------
+6.2  Table: customer_import_errors
+--------------------------------------------------------------------------------
+  Columns:
+    * id           : integer (NOT NULL, DEFAULT nextval('customer_import_errors_id_seq'::regclass), PK)
+    * batch_id     : uuid (NOT NULL, NO default, NO foreign key)
+    * raw_record   : jsonb (NOT NULL)
+    * error_code   : text (nullable)
+    * error_reason : text (NOT NULL)
+    * failed_at    : timestamp without time zone (nullable, DEFAULT now())
+
+--------------------------------------------------------------------------------
+6.3  Function: public.bulk_insert_customers(p_records jsonb)
+--------------------------------------------------------------------------------
+  Signature:
+    CREATE OR REPLACE FUNCTION public.bulk_insert_customers(p_records jsonb)
+    RETURNS TABLE(
+      total_count integer,
+      inserted_count integer,
+      failed_count integer,
+      failed_rows text
+    )
+
+  How the PL/pgSQL logic works:
+    1. Iterates over each element v_item in jsonb_array_elements(p_records).
+    2. Increments v_total.
+    3. Begins a sub-block (savepoint per row):
+         INSERT INTO customers (name, email)
+         VALUES (v_item->>'name', v_item->>'email');
+       * If insert succeeds: increments v_inserted.
+       * If ANY exception occurs (EXCEPTION WHEN OTHERS):
+           - The failed row rolls back cleanly WITHOUT aborting valid rows!
+           - Increments v_failed.
+           - Appends a JSON object onto v_errors:
+               {
+                 "raw_record":   v_item::text,
+                 "error_code":   SQLSTATE,
+                 "error_reason": SQLERRM
+               }
+    4. Returns 1 summary row: (v_total, v_inserted, v_failed, v_errors::text).
+
+  How MI relates to this function:
+  - PgPostTemplate passes the incoming JSON array via Base64 -> ::jsonb.
+  - bulk_insert_customers returns 1 row inside vars.bulkAccountResponse.payload.rows[0].
+  - Accounts.xml reads:
+      * rows[0].total_count
+      * rows[0].inserted_count
+      * rows[0].failed_count
+  - PgLogError.xml reads:
+      * rows[0].failed_rows  (note: it is a JSON string produced by v_errors::text)
+    and sends it back via Base64 -> jsonb_to_recordset(...) to insert each failed
+    entry into customer_import_errors.
+
+
+================================================================================
+7. EVERY BUG & RULE LEARNED DURING DEVELOPMENT (CHRONOLOGICAL RECAP)
+================================================================================
+
+  1) Outer Curly Braces Required in Connector Tags:
+     * WRONG : <dbUrl>${configs.pg_db_url}</dbUrl>
+     * RIGHT : <dbUrl>{${configs.pg_db_url}}</dbUrl>  and  <query>{${vars.pgConfig.query}}</query>
+     * Why   : Connector parameters use Synapse ValueFactory; without outer {},
+               ${...} is treated as literal text instead of being evaluated.
+
+  2) Watch the JDBC URL Typo in Connector UI Defaults:
+     * The connector schema sometimes defaults to "jdbc:pstgresql://".
+     * Always verify "jdbc:postgresql://" (with the "o").
+
+  3) Single JSON Variable Instead of Two Separate Variables:
+     * Problem : Expression '${"query":...}' returned STRING, failing the check
+                 "result does not match the expected data type 'JSON'".
+     * Fix     : Wrap the JSON string in object('...') and escape inner quotes
+                 as &quot; inside XML attributes:
+                   expression="${object('{&quot;query&quot;:...,&quot;limit&quot;:...}')}"
+
+  4) Regex / Named Capturing Group Error ("named capturing group has 0 length name"):
+     * Cause   : Unescaped "$" inside strings processed by Java regex
+                 replacement (e.g. PayloadFactory / Matcher when ERROR_MESSAGE
+                 itself contained "${...}").
+     * Fix     : In CommonErrorSequence.xml, sanitize with
+                 replace(props.synapse.ERROR_MESSAGE, '$', '').
+
+  5) Passing JSON Strings Inside <parameters> JSONArray:
+     * Cause   : <parameters>[["${string(payload)}","VARCHAR"]]</parameters>
+                 breaks org.json.JSONArray parsing whenever the payload JSON
+                 contains double quotes (or causes type mismatches).
+     * Fix     : Base64-encode in MI:
+                   ${base64encode(string(...), 'UTF-8')}
+                 and decode in PostgreSQL:
+                   convert_from(decode(?, 'base64'), 'UTF8')::jsonb
+
+  6) Matching responseVariable Names Across Sequences and APIs:
+     * Cause   : PgPostTemplate.xml stored output in
+                   <responseVariable>bulkAccountResponse</responseVariable>
+                 while Accounts.xml and PgLogError.xml initially referenced
+                 vars.bulk_res (causing "Variable bulk_res is not defined").
+     * Rule    : Every reference across callers and called sequences must match
+                 <responseVariable> EXACTLY (here: vars.bulkAccountResponse).
+
+  7) PostgreSQL jsonb vs text in jsonb_to_recordset() (SQL State 42804):
+     * Cause   : customer_import_errors.raw_record is column type jsonb, but
+                 PgLogError.xml defined AS e(raw_record text, ...).
+     * Fix     : Match the destination column type:
+                   AS e(raw_record jsonb, error_code text, error_reason text)
+
+  8) NOT NULL batch_id in customer_import_errors (SQL State 23502):
+     * Cause   : batch_id is uuid NOT NULL with no DEFAULT and wasn't returned
+                 by bulk_insert_customers().
+     * Fix     : Generate one UUID per request using a materialized CTE:
+                   WITH batch AS MATERIALIZED (SELECT gen_random_uuid() AS id)
+                 and CROSS JOIN it with jsonb_to_recordset(...) so every failed
+                 record in that request gets the same batch_id.
+
+
+================================================================================
+8. BUILD, LOGS, TESTING & DEBUGGING WORKFLOW
+================================================================================
+
+  A. Building the Carbon Application (.car):
+     On Windows PowerShell (with JAVA_HOME pointed to MI's bundled JDK):
+       $env:JAVA_HOME = "C:\Users\Evon\.wso2-mi\java\jdk-25.0.5.1+2"
+       .\mvnw.cmd compile -o
+
+     * -o = offline mode (fast when dependencies are already cached in .m2).
+     * Result: BUILD SUCCESS -> updates target\WelcomeMI4_1.0.0.car and
+       installs it to C:\Users\Evon\.m2\repository\...
+     * Always restart/redeploy the MI server in VS Code after rebuilding so
+       the server runs the updated .car (and breakpoints match current XML).
+
+  B. Server Logs Location (WSO2 MI 4.7.0):
+     C:\Users\Evon\.wso2-mi\micro-integrator\wso2mi-4.7.0\repository\logs\
+       * wso2error.log   -> Java/PostgreSQL/Synapse stack traces & exact SQL errors
+       * wso2carbon.log  -> Startup info, artifact deployments, debug port status
+       * http_access.log -> Every HTTP request, status code (200/202/500), client
+
+  C. Breakpoints & Mediation Debugger:
+     * MI starts with SynapseDebugInterface listening on:
+         Command 9005 / Event 9006
+     * Breakpoints can be placed on mediators inside the XML artifacts via the
+       VS Code WSO2 Micro Integrator extension when launched in Debug mode.
+     * If a breakpoint isn't hitting: verify the server was started in Debug
+       mode ("Debug connection created" appears in wso2carbon.log) and that the
+       latest WelcomeMI4_1.0.0.car has been rebuilt and deployed.
+
+  D. Testing Endpoints:
+     1) GET http://localhost:8290/health
+        -> {"status": "OK","message": "Running"}
+
+     2) GET http://localhost:8290/contacts
+        -> Static JSON list of contacts
+
+     3) GET http://localhost:8290/accounts?limit=3
+        -> {"rows": [ ... up to 3 customer rows ... ]}
+        (Omit ?limit -> defaults safely to LIMIT 100)
+
+     4) POST http://localhost:8290/accounts
+        Content-Type: application/json
+        Body:
+          [
+            {"name": "Test User 1", "email": "test1@example.com"},
+            {"name": "Test User 2", "email": "test2@example.com"}
+          ]
+        -> Returns: {"total": 2, "inserted": ..., "failed": ...}
+        -> Any failed row (e.g. duplicate email) is logged automatically into
+           customer_import_errors with a shared batch_id UUID.
+
+
+================================================================================
+9. SYNAPSE EXPRESSIONS QUICK CHEAT SHEET (MI 4.7.0)
+================================================================================
+
+  1) Externalized Config (.env / config.properties):
+     - Inside connector tag (<dbUrl>, etc.) : {${configs.pg_db_url}}
+     - Inside <payloadFactory> / expression=  : ${configs.pg_db_url}
+
+  2) Variables (<variable> and <responseVariable>):
+     - Inside connector tag (<query>, etc.) : {${vars.pgConfig.query}}
+     - Inside <parameters> JSON string      : "${vars.pgConfig.limit}"
+     - Inside <payloadFactory> / <filter>   : ${vars.bulkAccountResponse.payload.rows[0].failed_count}
+
+  3) URL Query Parameters (?limit=3):
+     - Check existence : exists(params.queryParams.limit)
+     - Read as string  : string(params.queryParams.limit)
+
+  4) Message Body & Type / Encoding Functions:
+     - JSON body as string : string(payload)
+     - Parse JSON string   : object('{"query":...}')
+     - Base64 encode UTF-8 : base64encode(string(payload), 'UTF-8')
+     - Strip characters    : replace(props.synapse.ERROR_MESSAGE, '$', '')
+
+  5) Fault Properties:
+     - Error code    : ${props.synapse.ERROR_CODE}
+     - Error message : ${props.synapse.ERROR_MESSAGE}
+
+================================================================================

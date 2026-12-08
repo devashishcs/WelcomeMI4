@@ -1,0 +1,10 @@
+---
+key: "getAccounts-1.0.0"
+name : "getAccounts"
+displayName : "getAccounts"
+description: "getAccounts"
+version: "1.0.0"
+serviceUrl: "https://{MI_HOST}:{MI_PORT}/accounts"
+definitionType: "OAS3"
+securityType: "BASIC"
+mutualSSLEnabled: false

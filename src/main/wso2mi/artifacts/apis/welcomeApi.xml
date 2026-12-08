@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<api name="welcomeApi" context="/" xmlns="http://ws.apache.org/ns/synapse">
+    <resource methods="GET" uri-template="/health">
+        <inSequence>
+            <payloadFactory media-type="json" template-type="default">
+                <format>{"status": "OK","message": "Running"}</format>
+            </payloadFactory>
+            <respond/>
+        </inSequence>
+        <faultSequence>
+        </faultSequence>
+    </resource>
+</api>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sequence name="PgLogError" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+    <db.executeQuery configKey="PostGres">
+        <query>WITH batch AS MATERIALIZED (SELECT gen_random_uuid() AS id)
+            INSERT INTO customer_import_errors (batch_id, raw_record, error_code, error_reason)
+            SELECT batch.id, e.raw_record, e.error_code, e.error_reason
+            FROM batch
+            CROSS JOIN jsonb_to_recordset(convert_from(decode(?, 'base64'), 'UTF8')::jsonb)
+            AS e(raw_record jsonb, error_code text, error_reason text)</query>
+        <format>json</format>
+        <parameters>[["${base64encode(string(vars.bulkAccountResponse.payload.rows[0].failed_rows), 'UTF-8')}","VARCHAR"]]</parameters>
+        <isPreparedStatement>true</isPreparedStatement>
+        <isResultSet>false</isResultSet>
+        <queryTimeout></queryTimeout>
+        <fetchSize></fetchSize>
+        <maxRows></maxRows>
+        <transactionIsolation>TRANSACTION_NONE</transactionIsolation>
+        <responseVariable>errorRecords</responseVariable>
+        <overwriteBody>false</overwriteBody>
+    </db.executeQuery>
+</sequence>

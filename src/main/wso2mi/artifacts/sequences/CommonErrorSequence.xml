@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sequence name="CommonErrorSequence" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+    <log category="INFO" logMessageID="false" logFullPayload="false">
+        <message>${props.synapse.ERROR_CODE} / ${props.synapse.ERROR_MESSAGE}</message>
+    </log>
+    <property name="HTTP_SC" scope="axis2" type="STRING" value="500"/>
+    <payloadFactory media-type="json" template-type="default">
+        <format>{"status": "error", "code": "${props.synapse.ERROR_CODE}", "message": "${exists(props.synapse.ERROR_MESSAGE) ? replace(props.synapse.ERROR_MESSAGE, '$', '') : 'Internal Server Error'}"}</format>
+    </payloadFactory>
+    <respond/>
+</sequence>

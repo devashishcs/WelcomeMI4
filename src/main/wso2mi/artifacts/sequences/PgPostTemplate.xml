@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sequence name="PgPostTemplate" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+    <db.executeQuery configKey="PostGres">
+        <query>SELECT * FROM bulk_insert_customers(convert_from(decode(?, 'base64'), 'UTF8')::jsonb)</query>
+        <format>json</format>
+        <parameters>[["${base64encode(string(payload), 'UTF-8')}","VARCHAR"]]</parameters>
+        <isPreparedStatement>true</isPreparedStatement>
+        <isResultSet>true</isResultSet>
+        <queryTimeout></queryTimeout>
+        <fetchSize></fetchSize>
+        <maxRows></maxRows>
+        <transactionIsolation>TRANSACTION_NONE</transactionIsolation>
+        <responseVariable>bulkAccountResponse</responseVariable>
+        <overwriteBody>false</overwriteBody>
+    </db.executeQuery>
+
+
+    <payloadFactory media-type="json" template-type="default">
+        <format>${vars.bulkAccountResponse.payload}</format>
+    </payloadFactory>
+</sequence>

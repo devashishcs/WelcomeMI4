@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sequence name="PgGetTemplate" trace="disable" xmlns="http://ws.apache.org/ns/synapse">
+    <db.executeQuery configKey="PostGres">
+        <query>{${vars.pgConfig.query}}</query>
+        <format>json</format>
+        <parameters>[["${vars.pgConfig.limit}","INTEGER"]]</parameters>
+        <isPreparedStatement>true</isPreparedStatement>
+        <isResultSet>true</isResultSet>
+        <queryTimeout></queryTimeout>
+        <fetchSize></fetchSize>
+        <maxRows></maxRows>
+        <transactionIsolation>TRANSACTION_NONE</transactionIsolation>
+        <responseVariable>pgResult</responseVariable>
+        <overwriteBody>false</overwriteBody>
+    </db.executeQuery>
+    <payloadFactory media-type="json" template-type="default">
+        <format>${vars.pgResult.payload}</format>
+    </payloadFactory>
+</sequence>

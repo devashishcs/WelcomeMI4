@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<api name="Accounts" context="/accounts" xmlns="http://ws.apache.org/ns/synapse">
+    <resource methods="GET" uri-template="/" faultSequence="CommonErrorSequence">
+        <inSequence>
+            <variable name="pgConfig" type="JSON" expression="${object('{&quot;query&quot;:&quot;SELECT * FROM customers LIMIT ?&quot;,&quot;limit&quot;:&quot;' + (exists(params.queryParams.limit) ? string(params.queryParams.limit) : '100') + '&quot;}')}"/>
+            <sequence key="PgGetTemplate"/>
+            <respond/>
+        </inSequence>
+    </resource>
+    <resource methods="POST" uri-template="/">
+        <inSequence>
+            <sequence key="PgPostTemplate"/>
+            <filter xpath="${vars.bulkAccountResponse.payload.rows[0].failed_count &gt; 0}">
+                <then>
+                    <sequence key="PgLogError"/>
+                </then>
+                <else>
+                    <log category="INFO" logMessageID="false" logFullPayload="false">
+                        <message>All Records Processed Successfully</message>
+                    </log>
+                </else>
+            </filter>
+            <payloadFactory media-type="json" template-type="default">
+                <format>{
+                    "total": ${vars.bulkAccountResponse.payload.rows[0].total_count},
+                    "inserted": ${vars.bulkAccountResponse.payload.rows[0].inserted_count},
+                    "failed": ${vars.bulkAccountResponse.payload.rows[0].failed_count}
+                    }</format>
+            </payloadFactory>
+            <respond/>
+        </inSequence>
+        <faultSequence>
+        </faultSequence>
+    </resource>
+</api>
