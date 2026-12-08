@@ -5,7 +5,7 @@ endpoints:
     service:
       basePath: /accounts
       port: 8290
-      type: REST
+    type: REST
     networkVisibilities:
       - Public
     schemaFilePath: src/main/wso2mi/resources/api-definitions/Accounts.yaml
@@ -15,7 +15,7 @@ endpoints:
     service:
       basePath: /contacts
       port: 8290
-      type: REST
+    type: REST
     networkVisibilities:
       - Public
     schemaFilePath: src/main/wso2mi/resources/api-definitions/Contacts.yaml
@@ -23,9 +23,9 @@ endpoints:
   - name: welcome-api
     displayName: welcomeApi
     service:
-      basePath: /
+      basePath: /<welcomeApi-context>
       port: 8290
-      type: REST
+    type: REST
     networkVisibilities:
       - Public
     schemaFilePath: src/main/wso2mi/resources/api-definitions/welcomeApi.yaml
