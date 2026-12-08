@@ -1,7 +1,7 @@
 ---
 key: "Accounts-1.0.0"
-name: "Accounts"
-displayName: "Accounts"
+name : "Accounts"
+displayName : "Accounts"
 description: "Accounts"
 version: "1.0.0"
 serviceUrl: "https://{MI_HOST}:{MI_PORT}/accounts"
